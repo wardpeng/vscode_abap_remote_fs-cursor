@@ -251,8 +251,17 @@ export class AdtCommands {
       name = remote.name
 
       log(`Connecting to server ${remote.name}`)
-      // this might involve asking for a password...
-      await getOrCreateRoot(remote.name) // if connection raises an exception don't mount any folder
+      await window.withProgress(
+        {
+          location: ProgressLocation.Notification,
+          title: `Connecting to ${remote.name}...`
+        },
+        async progress => {
+          progress.report({ message: "Logging in" })
+          // this might involve asking for a password...
+          await getOrCreateRoot(remote.name) // if connection raises an exception don't mount any folder
+        }
+      )
 
       await storeTokens()
 

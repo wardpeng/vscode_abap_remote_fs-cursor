@@ -27,6 +27,13 @@ import { createMcpAuthorizedOptions } from "./lm-tools/toolGuard"
 import { funWindow as window } from "./funMessenger"
 import { executeReplace } from "./lm-tools/mcpReplaceStringTool"
 import { getDiagnosticsForUri } from "./lm-tools/mcpGetDiagnosticsTool"
+import { executeSyncLocalToAbap } from "./lm-tools/mcpSyncLocalToAbapTool"
+import {
+  getHostInfo,
+  getLanguageModelTools,
+  invokeLanguageModelToolSafely,
+  selectChatModelsSafely
+} from "./hostCompatibility"
 
 // ============================================================================
 // TYPES
@@ -213,23 +220,79 @@ export function jsonSchemaToZod(
 // Tag used to identify ABAP FS tools
 const ABAP_FS_TAG = "abap-fs"
 
+interface McpToolDefinition {
+  name: string
+  description: string
+  inputSchema?: Record<string, unknown>
+}
+
+function getContributedToolDefinitions(
+  context: vscode.ExtensionContext
+): Map<string, McpToolDefinition> {
+  const definitions = new Map<string, McpToolDefinition>()
+  const tools = context.extension.packageJSON?.contributes?.languageModelTools
+  if (!Array.isArray(tools)) return definitions
+
+  for (const tool of tools) {
+    if (!tool || typeof tool.name !== "string") continue
+    const tags = Array.isArray(tool.tags) ? tool.tags : []
+    if (!tags.includes(ABAP_FS_TAG)) continue
+
+    definitions.set(tool.name, {
+      name: tool.name,
+      description:
+        typeof tool.modelDescription === "string"
+          ? tool.modelDescription
+          : `ABAP FS tool: ${tool.name}`,
+      inputSchema:
+        tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : undefined
+    })
+  }
+
+  return definitions
+}
+
+function getMcpToolDefinitions(context: vscode.ExtensionContext): McpToolDefinition[] {
+  const definitions = getContributedToolDefinitions(context)
+  const lmTools = getLanguageModelTools().filter(tool => tool.tags.includes(ABAP_FS_TAG))
+
+  for (const tool of lmTools) {
+    const contributed = definitions.get(tool.name)
+    definitions.set(tool.name, {
+      name: tool.name,
+      description: tool.description || contributed?.description || `ABAP FS tool: ${tool.name}`,
+      inputSchema:
+        (tool.inputSchema as Record<string, unknown> | undefined) || contributed?.inputSchema
+    })
+  }
+
+  for (const [name] of toolRegistry) {
+    if (!definitions.has(name)) {
+      definitions.set(name, {
+        name,
+        description: `ABAP FS tool: ${name}`
+      })
+    }
+  }
+
+  return Array.from(definitions.values())
+}
+
 /**
  * Create an MCP server that dynamically wraps all VS Code LM tools
  */
-function createMcpServer(): McpServer {
+function createMcpServer(context: vscode.ExtensionContext): McpServer {
   const server = new McpServer({
     name: "abap-fs",
     version: "1.0.0"
   })
 
-  // Get all registered LM tools and filter to only ABAP FS tools
-  const allTools = vscode.lm.tools
-  const abapTools = allTools.filter(tool => tool.tags.includes(ABAP_FS_TAG))
+  const abapTools = getMcpToolDefinitions(context)
 
   for (const tool of abapTools) {
     const toolName = tool.name
-    const toolDescription = tool.description || `ABAP FS tool: ${toolName}`
-    const inputSchema = tool.inputSchema as Record<string, unknown> | undefined
+    const toolDescription = tool.description
+    const inputSchema = tool.inputSchema
 
     // Convert JSON Schema to Zod schema
     const zodSchema = jsonSchemaToZod(inputSchema)
@@ -263,11 +326,15 @@ function createMcpServer(): McpServer {
             }
             result = invokeResult
           } else {
-            result = await vscode.lm.invokeTool(
+            const invokeResult = await invokeLanguageModelToolSafely(
               toolName,
               { input: args, toolInvocationToken: undefined },
               tokenSource.token
             )
+            if (!invokeResult) {
+              throw new Error(`Tool ${toolName} is not available in this host`)
+            }
+            result = invokeResult
           }
 
           const textParts: string[] = []
@@ -440,6 +507,57 @@ function createMcpServer(): McpServer {
     }
   )
 
+  server.registerTool(
+    "sync_local_draft_to_abap_object",
+    {
+      title: "Sync Local Draft To ABAP Object",
+      description:
+        "Write a local draft file back into an ABAP virtual workspace file (adt://...). " +
+        "Use this when Cursor or another MCP client edited a temporary local file such as a tmp/*.abap draft and you need to persist that content into SAP. " +
+        "This tool reads the local sourcePath, writes the exact bytes into targetFileUri through the adt filesystem provider, and lets ABAP FS handle lock, transport selection, save, and unlock.\n\n" +
+        "Typical flow: 1) Use get_abap_object_workspace_uri to get targetFileUri. 2) Generate or edit a local draft file. 3) Call this tool to sync the draft into SAP. 4) Call get_abap_diagnostics to verify syntax.",
+      inputSchema: {
+        sourcePath: z
+          .string()
+          .describe(
+            "Absolute local path or file:// URI of the draft file created by Cursor or another AI client, for example C:/Users/.../tmp/ZTEST.prog.abap."
+          ),
+        targetFileUri: z
+          .string()
+          .describe(
+            "The full adt:// workspace URI of the ABAP target file. Get this using get_abap_object_workspace_uri."
+          )
+      }
+    },
+    async (args: Record<string, unknown>) => {
+      try {
+        const sourcePath = args.sourcePath as string
+        const targetFileUri = args.targetFileUri as string
+        const result = await executeSyncLocalToAbap(sourcePath, targetFileUri)
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `Synced local draft to SAP successfully.\n` +
+                `Source: ${sourcePath}\n` +
+                `Target: ${targetFileUri}\n` +
+                `Bytes: ${result.bytes}\n` +
+                `Lines: ${result.lineCount}`
+            }
+          ]
+        }
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return {
+          content: [{ type: "text" as const, text: `Error: ${errorMessage}` }],
+          isError: true
+        }
+      }
+    }
+  )
+
   return server
 }
 
@@ -466,7 +584,7 @@ async function parseJsonBody(req: http.IncomingMessage): Promise<unknown> {
   })
 }
 
-async function startHttpServer(): Promise<void> {
+async function startHttpServer(context: vscode.ExtensionContext): Promise<void> {
   if (state.isRunning) {
     return
   }
@@ -540,7 +658,7 @@ async function startHttpServer(): Promise<void> {
             }
 
             // Create a new MCP server instance and connect it to this transport
-            const server = createMcpServer()
+            const server = createMcpServer(context)
             await server.connect(transport)
 
             // Handle the initialization request
@@ -704,7 +822,7 @@ export async function startMcpServerCommand(context: vscode.ExtensionContext): P
   if (!dismissed) {
     let hasModels = false
     try {
-      const models = await vscode.lm.selectChatModels({})
+      const models = await selectChatModelsSafely()
       hasModels = models.length > 0
     } catch {
       // No models available — user likely needs MCP for external AI clients
@@ -754,7 +872,7 @@ export async function startMcpServerCommand(context: vscode.ExtensionContext): P
   }
 
   try {
-    await startHttpServer()
+    await startHttpServer(context)
     context.subscriptions.push({
       dispose: () => {
         stopServer()
@@ -772,6 +890,17 @@ export async function initializeMcpServer(context: vscode.ExtensionContext): Pro
 
   if (!settings.autoStart) {
     return // Don't start if autoStart is disabled
+  }
+
+  const host = getHostInfo()
+  if (host.isCursor || !host.hasChatModels) {
+    await startHttpServer(context)
+    context.subscriptions.push({
+      dispose: () => {
+        stopServer()
+      }
+    })
+    return
   }
 
   // On autoStart, reuse the same logic (modal + start)

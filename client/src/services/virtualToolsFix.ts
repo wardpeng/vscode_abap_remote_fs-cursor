@@ -13,6 +13,7 @@ import * as vscode from "vscode"
 import { log } from "../lib"
 import { funWindow as window } from "./funMessenger"
 import { ADTSCHEME } from "../adt/conections"
+import { getHostInfo, selectChatModelsSafely } from "./hostCompatibility"
 
 const FULL_SETTING_ID = "github.copilot.chat.virtualTools.threshold"
 const RESET_COMMAND = "github.copilot.debug.resetVirtualToolGroups"
@@ -26,6 +27,9 @@ const DISMISSED_KEY = "abapfs.virtualToolsFix.dismissed"
  * Safe to call on every activation — dismissed/already-fixed state is persisted.
  */
 export function registerVirtualToolsFixOnConnect(context: vscode.ExtensionContext): void {
+  const host = getHostInfo()
+  if (!host.hasChatModels || host.isCursor) return
+
   // Already dismissed — nothing to do ever again
   if (context.globalState.get<boolean>(DISMISSED_KEY)) return
 
@@ -58,7 +62,7 @@ export async function disableVirtualToolGrouping(context: vscode.ExtensionContex
     // and there's nothing to fix. Will retry automatically on next activation.
     let hasModels = false
     try {
-      const models = await vscode.lm.selectChatModels({})
+      const models = await selectChatModelsSafely()
       hasModels = models.length > 0
     } catch {
       // selectChatModels not available or failed — skip silently

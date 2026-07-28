@@ -12,6 +12,11 @@ import * as vscode from "vscode"
 import { HeartbeatConfig, parseHeartbeatResponse, HEARTBEAT_OK_TOKEN } from "./heartbeatTypes"
 import { HeartbeatWatchlist } from "./heartbeatWatchlist"
 import { log } from "../../lib"
+import {
+  getLanguageModelTools,
+  invokeLanguageModelToolSafely,
+  selectChatModelsSafely
+} from "../hostCompatibility"
 
 /**
  * Result from running a single heartbeat
@@ -121,7 +126,7 @@ async function getLanguageModel(
       return null
     }
 
-    const models = await vscode.lm.selectChatModels({})
+    const models = await selectChatModelsSafely()
 
     if (models.length === 0) {
       log("💓 No language models available")
@@ -158,7 +163,7 @@ async function getLanguageModel(
  */
 function getAbapFsTools(): vscode.LanguageModelToolInformation[] {
   try {
-    const allTools = Array.from(vscode.lm.tools)
+    const allTools = getLanguageModelTools()
     const abapTools = allTools.filter(tool => tool.tags.includes(ABAP_FS_TAG))
     return abapTools
   } catch (error) {
@@ -234,7 +239,7 @@ export async function runHeartbeatLM(
 
           try {
             // Execute the tool
-            const toolResult = await vscode.lm.invokeTool(
+            const toolResult = await invokeLanguageModelToolSafely(
               toolName,
               {
                 input: part.input,
@@ -242,6 +247,7 @@ export async function runHeartbeatLM(
               },
               token
             )
+            if (!toolResult) throw new Error(`Tool ${toolName} is not available in this host`)
 
             // Add assistant message with tool call
             currentMessages.push(vscode.LanguageModelChatMessage.Assistant([part]))

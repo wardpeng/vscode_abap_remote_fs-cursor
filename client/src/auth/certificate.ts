@@ -18,6 +18,7 @@ import { readFileSync, existsSync } from "fs"
 import { AuthResult, CertAuthConfig } from "./types"
 import { PasswordVault, log } from "../lib"
 import { formatKey } from "../config"
+import { createHostCompatibleHttpsAgent } from "../services/httpAgentCompatibility"
 
 const VAULT_SERVICE = "vscode.abapfs.cert"
 
@@ -108,7 +109,7 @@ export async function buildCertAuth(
     }
   }
 
-  const agent = new https.Agent(agentOptions)
+  const agent = createHostCompatibleHttpsAgent(agentOptions)
 
   log.debug(
     `[cert] buildCertAuth complete for ${connId}: agent created, hasPassphrase=${!!passphrase}, hasCA=${!!caPath}`

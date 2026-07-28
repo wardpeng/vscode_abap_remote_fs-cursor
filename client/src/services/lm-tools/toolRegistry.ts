@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { registerLanguageModelToolSafely } from "../hostCompatibility"
 
 /**
  * Shared registry of tool instances, keyed by tool name.
@@ -18,5 +19,9 @@ export function registerToolWithRegistry(
   tool: vscode.LanguageModelTool<any>
 ): vscode.Disposable {
   toolRegistry.set(name, tool)
-  return vscode.lm.registerTool(name, tool)
+  const disposable = registerLanguageModelToolSafely(name, tool)
+  if (disposable) return disposable
+  return new vscode.Disposable(() => {
+    toolRegistry.delete(name)
+  })
 }

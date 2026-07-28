@@ -30,6 +30,7 @@ import {
   refreshExplorer
 } from "../subagentFileOps"
 import { funWindow as window } from "../funMessenger"
+import { onDidChangeChatModelsSafely } from "../hostCompatibility"
 
 // ============================================================================
 // TOOL IMPLEMENTATION
@@ -571,21 +572,20 @@ export function registerSubagentConfigTool(context: vscode.ExtensionContext): vo
     registerToolWithRegistry("manage_subagents", new SubagentConfigTool(context))
   )
 
-  context.subscriptions.push(
-    vscode.lm.onDidChangeChatModels(() => {
-      if (modelChangeTimer) clearTimeout(modelChangeTimer)
-      modelChangeTimer = setTimeout(async () => {
-        modelChangeTimer = undefined
-        if (isHandlingModelChange) return
-        isHandlingModelChange = true
-        try {
-          await handleModelChange(context)
-        } finally {
-          isHandlingModelChange = false
-        }
-      }, MODEL_CHANGE_DEBOUNCE_MS)
-    })
-  )
+  const modelChangeSubscription = onDidChangeChatModelsSafely(() => {
+    if (modelChangeTimer) clearTimeout(modelChangeTimer)
+    modelChangeTimer = setTimeout(async () => {
+      modelChangeTimer = undefined
+      if (isHandlingModelChange) return
+      isHandlingModelChange = true
+      try {
+        await handleModelChange(context)
+      } finally {
+        isHandlingModelChange = false
+      }
+    }, MODEL_CHANGE_DEBOUNCE_MS)
+  })
+  if (modelChangeSubscription) context.subscriptions.push(modelChangeSubscription)
 
   context.subscriptions.push({
     dispose: () => {

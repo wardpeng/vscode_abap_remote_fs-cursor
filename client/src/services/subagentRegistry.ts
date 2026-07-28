@@ -5,6 +5,7 @@
  */
 
 import * as vscode from "vscode"
+import { selectChatModelsSafely } from "./hostCompatibility"
 
 // ============================================================================
 // TYPES
@@ -249,7 +250,7 @@ export async function getAvailableModels(): Promise<
   Array<{ id: string; name: string; vendor: string; family: string }>
 > {
   try {
-    const models = await vscode.lm.selectChatModels({})
+    const models = await selectChatModelsSafely()
     return models.map(m => ({
       id: m.id,
       name: m.name,

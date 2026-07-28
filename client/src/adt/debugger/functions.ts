@@ -10,6 +10,7 @@ import { getKerberosCookies } from "../../auth/kerberos"
 import { getSsoCookies } from "../../auth/browserSso"
 import { getCertPassphrase } from "../../auth/certificate"
 import { log } from "../../lib"
+import { createHostCompatibleHttpsAgent } from "../../services/httpAgentCompatibility"
 
 export const md5 = (s: string) => createHash("md5").update(s).digest("hex")
 
@@ -48,7 +49,15 @@ export async function newClientFromKey(key: string, options: Partial<ClientOptio
   const conf = await configFromKey(key)
   if (conf) {
     const sslconf: any = conf.url.match(/https:/i)
-      ? { ...options, ...createSSLConfig(conf.allowSelfSigned, conf.customCA) }
+      ? {
+          ...options,
+          ...createSSLConfig(conf.allowSelfSigned, conf.customCA),
+          httpsAgent: createHostCompatibleHttpsAgent({
+            keepAlive: true,
+            ca: conf.customCA,
+            rejectUnauthorized: !conf.allowSelfSigned
+          })
+        }
       : options
 
     const authMethod = (conf as any).authMethod || "basic"
@@ -100,7 +109,7 @@ export async function newClientFromKey(key: string, options: Partial<ClientOptio
         if (passphrase) agentOptions.passphrase = passphrase
         if (certAuth.caPath && allowedExts.test(certAuth.caPath) && existsSync(certAuth.caPath))
           agentOptions.ca = readFileSync(certAuth.caPath)
-        sslconf.httpsAgent = new https.Agent(agentOptions)
+        sslconf.httpsAgent = createHostCompatibleHttpsAgent(agentOptions)
       }
       pwdOrFetch = "cert-auth"
     } else if (authMethod === "oauth_onprem" && !conf.oauth) {

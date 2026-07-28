@@ -13,6 +13,49 @@ const roots = new Map<string, Root>()
 const clients = new Map<string, ADTClient>()
 const creations = new Map<string, Promise<void>>()
 
+function logConnectionSummary(connId: string, connection: Record<string, any>) {
+  const authMethod = connection.authMethod || "basic"
+  log(
+    `[connect] ${connId}: url=${connection.url}, auth=${authMethod}, client=${connection.client || "-"}, lang=${connection.language || "-"}`
+  )
+  log(
+    `[connect] ${connId}: allowSelfSigned=${!!connection.allowSelfSigned}, hasCustomCA=${!!connection.customCA}, customCALength=${connection.customCA?.length || 0}`
+  )
+  log(
+    `[connect] ${connId}: hasPassword=${!!connection.password}, hasOAuth=${!!connection.oauth}, guiType=${connection.sapGui?.guiType || "-"}`
+  )
+}
+
+function logConnectionError(connId: string, error: unknown) {
+  const err = error as any
+  const parent = err?.parent
+  const response = err?.response || parent?.response
+  const request = parent?.request
+
+  log.error(`[connect] ${connId}: ${err?.name || "Error"} message=${err?.message || String(error)}`)
+  if (typeof err?.code !== "undefined" || typeof err?.status !== "undefined") {
+    log.error(`[connect] ${connId}: code=${err?.code || "-"}, status=${err?.status || "-"}`)
+  }
+  if (request) {
+    log.error(
+      `[connect] ${connId}: request url=${request.url || "-"}, timeout=${request.timeout || "-"}, hasHttpsAgent=${!!request.httpsAgent}`
+    )
+  }
+  if (response) {
+    log.error(
+      `[connect] ${connId}: response status=${response.status || "-"} statusText=${response.statusText || "-"}`
+    )
+    if (response.headers) {
+      log.error(
+        `[connect] ${connId}: response content-type=${response.headers["content-type"] || "-"}`
+      )
+    }
+    if (response.body) {
+      log.error(`[connect] ${connId}: response body preview=${String(response.body).slice(0, 240)}`)
+    }
+  }
+}
+
 const missing = (connId: string) => {
   return FileSystemError.FileNotFound(`No ABAP server defined for ${connId}`)
 }
@@ -23,6 +66,7 @@ async function create(connId: string) {
   const manager = RemoteManager.get()
   const connection = await manager.byIdAsync(connId)
   if (!connection) throw Error(`Connection not found ${connId}`)
+  logConnectionSummary(connId, connection as any)
 
   // 🔐 VALIDATE SYSTEM ACCESS BEFORE CLIENT CREATION
   log(`🔍 Validating SAP system access for connection: ${connId}`)
@@ -44,26 +88,31 @@ async function create(connId: string) {
   )
   let client: ADTClient
 
-  if (authMethod !== "basic" && validAuthMethods.includes(authMethod)) {
-    log.debug(`[connect] Using createAuthenticatedClient for ${connId} (${authMethod})`)
-    client = await createAuthenticatedClient(connection)
-    await client.login()
-    log.debug(`[connect] client.login() succeeded for ${connId}`)
-    await client.statelessClone.login()
-    log.debug(`[connect] statelessClone.login() succeeded for ${connId}`)
-  } else if (connection.oauth || connection.password) {
-    client = createClient(connection)
-    await client.login() // raise exception for login issues
-    await client.statelessClone.login()
-  } else {
-    const password = (await manager.askPassword(connection.name)) || ""
-    if (!password) throw Error("Can't connect without a password")
-    client = await createClient({ ...connection, password })
-    await client.login() // raise exception for login issues
-    await client.statelessClone.login()
-    connection.password = password
-    const { name, username } = connection
-    await manager.savePassword(name, username, password)
+  try {
+    if (authMethod !== "basic" && validAuthMethods.includes(authMethod)) {
+      log.debug(`[connect] Using createAuthenticatedClient for ${connId} (${authMethod})`)
+      client = await createAuthenticatedClient(connection)
+      await client.login()
+      log.debug(`[connect] client.login() succeeded for ${connId}`)
+      await client.statelessClone.login()
+      log.debug(`[connect] statelessClone.login() succeeded for ${connId}`)
+    } else if (connection.oauth || connection.password) {
+      client = createClient(connection)
+      await client.login() // raise exception for login issues
+      await client.statelessClone.login()
+    } else {
+      const password = (await manager.askPassword(connection.name)) || ""
+      if (!password) throw Error("Can't connect without a password")
+      client = await createClient({ ...connection, password })
+      await client.login() // raise exception for login issues
+      await client.statelessClone.login()
+      connection.password = password
+      const { name, username } = connection
+      await manager.savePassword(name, username, password)
+    }
+  } catch (error) {
+    logConnectionError(connId, error)
+    throw error
   }
 
   // @ts-ignore

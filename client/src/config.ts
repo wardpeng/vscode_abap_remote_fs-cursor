@@ -30,9 +30,11 @@ import {
   clearSsoCookies
 } from "./auth"
 import { buildOAuthOnPremAuth, clearOAuthOnPremTokens } from "./auth/oauthOnPrem"
+import { createHostCompatibleHttpsAgent } from "./services/httpAgentCompatibility"
 
 const CONFIGROOT = "abapfs"
 const REMOTE = "remote"
+const DEFAULT_ADT_REQUEST_TIMEOUT_MS = 30_000
 export type GuiType = "SAPGUI" | "WEBGUI_CONTROLLED" | "WEBGUI_UNSAFE" | "WEBGUI_UNSAFE_EMBEDDED"
 
 export interface SapGuiConfig {
@@ -59,6 +61,7 @@ export interface RemoteConfig extends ClientConfiguration {
   atcVariant?: string
   maxDebugThreads?: number
   sapGui?: SapGuiConfig
+  timeout?: number
 }
 
 export type StoredRemoteConfig = Omit<RemoteConfig, "name">
@@ -172,9 +175,20 @@ export async function pickAdtRoot(uri?: Uri) {
 }
 
 function createClientSslConfig(conf: RemoteConfig): ClientSslConfig {
-  const sslconf: ClientSslConfig = conf.url.match(/https:/i)
-    ? createSSLConfig(conf.allowSelfSigned, conf.customCA)
-    : {}
+  const timeout = conf.timeout ?? DEFAULT_ADT_REQUEST_TIMEOUT_MS
+  const sslconf: ClientSslConfig = {
+    timeout,
+    ...(conf.url.match(/https:/i)
+      ? {
+          ...createSSLConfig(conf.allowSelfSigned, conf.customCA),
+          httpsAgent: createHostCompatibleHttpsAgent({
+            keepAlive: true,
+            ca: conf.customCA,
+            rejectUnauthorized: !conf.allowSelfSigned
+          })
+        }
+      : {})
+  }
   sslconf.debugCallback = buildDebugCallback(conf)
   return sslconf
 }

@@ -63,6 +63,7 @@ import { ObjectSearchViewProvider } from "./views/objectSearchView"
 import { funWindow as window } from "./services/funMessenger"
 import { initializeReviewPrompt } from "./services/reviewPrompt"
 import { registerBdefType } from "./adt/operations/BdefCreator"
+import { installCursorSocketKeepAliveGuard } from "./services/httpAgentCompatibility"
 
 // Import commands to ensure @command decorators are executed
 import "./commands"
@@ -93,6 +94,7 @@ function checkPasswordsInSettings() {
 
 export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
   context = ctx
+  installCursorSocketKeepAliveGuard()
   const startTime = new Date().getTime()
   log("🚀 Buckle up buttercup, ABAP FS is waking up from its slumber...")
 

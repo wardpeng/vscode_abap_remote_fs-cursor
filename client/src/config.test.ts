@@ -7,6 +7,9 @@ jest.mock(
       workspaceFolders: [] as any[],
       onDidChangeConfiguration: jest.fn()
     },
+    env: {
+      appName: "Visual Studio Code"
+    },
     ConfigurationTarget: {
       Global: 1,
       Workspace: 2,
@@ -311,6 +314,53 @@ describe("createClient", () => {
     createClient(conf)
     expect(createSSLConfig).toHaveBeenCalledWith(false, undefined)
     expect(ADTClient).toHaveBeenCalled()
+  })
+
+  test("keeps HTTPS socket keep-alive in VS Code", () => {
+    const { ADTClient } = require("abap-adt-api")
+    const { env } = require("vscode")
+    env.appName = "Visual Studio Code"
+    const conf: RemoteConfig = {
+      name: "dev",
+      url: "https://host:8443",
+      username: "user",
+      password: "pass"
+    } as any
+
+    createClient(conf)
+    const [, , , , , sslconf] = (ADTClient as jest.Mock).mock.calls.at(-1)
+    expect(sslconf.httpsAgent.options.keepAlive).toBe(true)
+  })
+
+  test("disables HTTPS socket keep-alive in Cursor", () => {
+    const { ADTClient } = require("abap-adt-api")
+    const { env } = require("vscode")
+    env.appName = "Cursor"
+    const conf: RemoteConfig = {
+      name: "dev",
+      url: "https://host:8443",
+      username: "user",
+      password: "pass"
+    } as any
+
+    createClient(conf)
+    const [, , , , , sslconf] = (ADTClient as jest.Mock).mock.calls.at(-1)
+    expect(sslconf.httpsAgent.options.keepAlive).toBe(false)
+    env.appName = "Visual Studio Code"
+  })
+
+  test("sets a default ADT request timeout", () => {
+    const { ADTClient } = require("abap-adt-api")
+    const conf: RemoteConfig = {
+      name: "dev",
+      url: "http://host:50000",
+      username: "user",
+      password: "pass"
+    } as any
+
+    createClient(conf)
+    const [, , , , , sslconf] = (ADTClient as jest.Mock).mock.calls.at(-1)
+    expect(sslconf.timeout).toBe(30000)
   })
 
   test("uses oauth password when oauthLogin returns a value", () => {
